@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Murder Mystery 3D - Wall Collision</title>
+    <script src="https://cdn.tailwindcss.com/"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap');
+        
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Noto Sans KR', sans-serif; touch-action: none; user-select: none; }
+        
+        .overlay { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 1000; transition: all 0.5s ease;
+        }
+        #menu-layer { background: radial-gradient(circle, #1a1a2e 0%, #0a0a0a 100%); }
+        #start-countdown-layer { background: rgba(0,0,0,0.85); display: none; }
+        
+        .mode-card {
+            width: 280px; padding: 30px; margin: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 20px; text-align: center; cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .mode-card:hover { transform: scale(1.05); background: rgba(255, 255, 255, 0.1); border-color: #4d79ff; }
+        
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; color: white; display: none; flex-direction: column; justify-content: space-between; padding: 20px; }
+        .hud { pointer-events: auto; background: rgba(0, 0, 0, 0.7); padding: 10px 15px; border-radius: 12px; backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.1); }
+        #status-msg { position: absolute; top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 2rem; font-weight: 900; text-align: center; opacity: 0; transition: opacity 0.5s; pointer-events: none; z-index: 100; text-shadow: 0 0 20px rgba(0,0,0,1); }
+        
+        .action-btn { position: relative; pointer-events: auto; width: 80px; height: 80px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.5); transition: all 0.2s; overflow: hidden; }
+        .action-btn:active { transform: scale(0.9); }
+        .action-btn.disabled { opacity: 0.5; filter: grayscale(1); cursor: not-allowed; }
+        
+        #btn-attack { background-color: rgba(239, 68, 68, 0.8); border: 2px solid #ef4444; display: none; }
+        #btn-dash { background-color: rgba(251, 191, 36, 0.8); border: 2px solid #fbbf24; }
+        
+        #stamina-bar { width: 100%; height: 8px; background: #fbbf24; transition: width 0.1s; border-radius: 4px; }
+        #cooldown-overlay { position: absolute; bottom: 0; left: 0; width: 100%; height: 0%; background: rgba(0,0,0,0.6); transition: height 0.1s linear; }
+        
+        .role-reveal { font-size: 4rem; font-weight: 900; text-transform: uppercase; letter-spacing: -2px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="menu-layer" class="overlay">
+        <h1 class="text-5xl font-black text-white mb-12 tracking-tighter italic">MURDER MYSTERY 3D</h1>
+        <div class="flex flex-col md:flex-row">
+            <div class="mode-card" onclick="prepareGame('ONLINE')">
+                <div class="text-4xl mb-4">🌐</div>
+                <h2 class="text-white text-xl font-bold mb-2">온라인 멀티플레이</h2>
+                <p class="text-gray-400 text-sm">실시간 대결 모드</p>
+            </div>
+            <div class="mode-card" onclick="prepareGame('AI')">
+                <div class="text-4xl mb-4">🤖</div>
+                <h2 class="text-white text-xl font-bold mb-2">AI 싱글플레이</h2>
+                <p class="text-gray-400 text-sm">봇들과 대결</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="start-countdown-layer" class="overlay">
+        <p class="text-gray-400 text-lg mb-2">당신의 직업은...</p>
+        <div id="revealed-role-name" class="role-reveal">시민</div>
+        <div id="countdown-timer" class="text-6xl font-black text-white mt-4">2</div>
+    </div>
+
+    <div id="ui-layer">
+        <div class="flex justify-between items-start">
+            <div class="flex flex-col gap-2">
+                <div class="hud" id="role-ui">역할 확인 중...</div>
+                <div class="hud text-yellow-400 font-bold" id="timer-ui">01:00</div>
+            </div>
+            <div class="hud" id="info-ui">연결 대기</div>
+        </div>
+        
+        <div id="status-msg"></div>
+
+        <div class="relative w-full h-48 pointer-events-none">
+            <div class="absolute bottom-10 right-10 flex flex-col items-end gap-4">
+                <div id="btn-attack" class="action-btn">
+                    <div id="cooldown-overlay"></div>
+                    <span id="atk-label" class="z-10">공격</span>
+                    <span class="text-[10px] z-10">[E]</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="hud w-32"><div id="stamina-bar"></div></div>
+                    <div id="btn-dash" class="action-btn"><span>대시</span><span class="text-[10px]">[Shift]</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, serverTimestamp, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'murder-mystery-3d-hardcore';
+
+        let scene, camera, renderer, myPlayerObj;
+        let gameMode = null, isGameStarted = false;
+        let userId = 'player_' + Math.random().toString(36).substr(2, 9);
+        const remotePlayers = {}, aiPlayers = [], obstacles = [], projectiles = [], droppedItems = [];
+        let myData = { x: 0, z: 0, rotation: 0, role: 'INNOCENT', alive: true, stamina: 100 };
+        let timeLeft = 60; 
+        let attackCooldown = 0;
+        const COOLDOWN_TIME = 1500;
+
+        const keys = {};
+        let cameraRotation = { phi: Math.PI / 4, theta: Math.PI / 6 };
+        let isDragging = false, previousMousePosition = { x: 0, y: 0 };
+
+        window.prepareGame = function(mode) {
+            gameMode = mode;
+            document.getElementById('menu-layer').style.display = 'none';
+            document.getElementById('start-countdown-layer').style.display = 'flex';
+
+            if (mode === 'AI') {
+                const rand = Math.random();
+                if (rand < 0.2) myData.role = 'MURDERER';
+                else if (rand < 0.4) myData.role = 'SHERIFF';
+                else myData.role = 'INNOCENT';
+            }
+
+            const roleNameEl = document.getElementById('revealed-role-name');
+            if (myData.role === 'MURDERER') { roleNameEl.innerText = '머더'; roleNameEl.style.color = '#ef4444'; }
+            else if (myData.role === 'SHERIFF') { roleNameEl.innerText = '보안관'; roleNameEl.style.color = '#4d79ff'; }
+            else { roleNameEl.innerText = '시민'; roleNameEl.style.color = '#ffffff'; }
+
+            let count = 2;
+            const timerInterval = setInterval(() => {
+                count--;
+                document.getElementById('countdown-timer').innerText = count;
+                if (count <= 0) {
+                    clearInterval(timerInterval);
+                    document.getElementById('start-countdown-layer').style.display = 'none';
+                    document.getElementById('ui-layer').style.display = 'flex';
+                    isGameStarted = true;
+                    initGame();
+                }
+            }, 1000);
+        };
+
+        async function initGame() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a0a);
+            scene.fog = new THREE.Fog(0x0a0a0a, 15, 60);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+            const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+            sun.position.set(20, 30, 10);
+            sun.castShadow = true;
+            scene.add(sun);
+
+            const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x151515 }));
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+            scene.add(new THREE.GridHelper(100, 40, 0x333333, 0x222222));
+
+            // Generate Obstacles (Walls)
+            for(let i=0; i<25; i++) {
+                const w = 2+Math.random()*4, h = 4, d = 2+Math.random()*4;
+                const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshStandardMaterial({color: 0x2a2a2a}));
+                mesh.position.set((Math.random()-0.5)*80, h/2, (Math.random()-0.5)*80);
+                mesh.castShadow = true;
+                scene.add(mesh);
+                obstacles.push({x: mesh.position.x, z: mesh.position.z, w, d});
+            }
+
+            setupControls();
+
+            const initAuth = async () => {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            };
+            
+            if (gameMode === 'ONLINE') {
+                await initAuth();
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        spawnMyPlayer();
+                        listenToOnlinePlayers();
+                        setInterval(updateMyPositionInDB, 100);
+                    }
+                });
+            } else {
+                spawnMyPlayer();
+                spawnAIPlayers();
+            }
+
+            setInterval(() => {
+                if (timeLeft > 0 && isGameStarted) {
+                    timeLeft--;
+                    const m = Math.floor(timeLeft / 60);
+                    const s = timeLeft % 60;
+                    document.getElementById('timer-ui').innerText = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+                    if (timeLeft === 0) gameOver("시간 종료! 시민 진영 승리");
+                }
+            }, 1000);
+
+            animate();
+        }
+
+        function createPlayerMesh(id, color) {
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1.8, 0.6), new THREE.MeshStandardMaterial({ color }));
+            body.position.y = 0.9;
+            body.castShadow = true;
+            group.add(body);
+            scene.add(group);
+            return group;
+        }
+
+        function dropGun(x, z) {
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.4, 0.8), new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffd700, emissiveIntensity: 0.5 }));
+            group.add(body);
+            group.position.set(x, 0.5, z);
+            scene.add(group);
+            droppedItems.push({ mesh: group, type: 'GUN' });
+            showMessage("보안관의 총이 떨어졌습니다!", "#fbbf24");
+        }
+
+        function spawnMyPlayer() {
+            myData.x = (Math.random()-0.5)*50;
+            myData.z = (Math.random()-0.5)*50;
+            let color = 0xffffff;
+            if (myData.role === 'MURDERER') color = 0xef4444;
+            else if (myData.role === 'SHERIFF') color = 0x4d79ff;
+            myPlayerObj = createPlayerMesh(userId, color);
+            updateRoleUI();
+        }
+
+        function spawnAIPlayers() {
+            const roles = ['MURDERER', 'SHERIFF', 'INNOCENT', 'INNOCENT', 'INNOCENT', 'INNOCENT'];
+            if (myData.role === 'MURDERER') roles.splice(0, 1);
+            else if (myData.role === 'SHERIFF') roles.splice(1, 1);
+            else roles.pop();
+
+            roles.forEach((role, i) => {
+                const id = 'bot_' + i;
+                const ai = {
+                    id, role, alive: true,
+                    x: (Math.random()-0.5)*60, z: (Math.random()-0.5)*60,
+                    rotation: Math.random() * Math.PI * 2,
+                    mesh: createPlayerMesh(id, 0x888888)
+                };
+                aiPlayers.push(ai);
+            });
+        }
+
+        function listenToOnlinePlayers() {
+            const playersCol = collection(db, 'artifacts', appId, 'public', 'data', 'players');
+            onSnapshot(playersCol, (snapshot) => {
+                document.getElementById('info-ui').innerText = `플레이어: ${snapshot.size}`;
+                snapshot.docChanges().forEach(change => {
+                    const data = change.doc.data();
+                    const id = change.doc.id;
+                    if (id === userId) return;
+                    if (change.type === "added" || change.type === "modified") {
+                        if (!remotePlayers[id]) remotePlayers[id] = { mesh: createPlayerMesh(id, 0x888888) };
+                        const p = remotePlayers[id];
+                        if (p.data && p.data.alive && !data.alive && data.role === 'SHERIFF') dropGun(data.x, data.z);
+                        p.data = data;
+                        if (data.alive) {
+                            p.mesh.position.set(data.x, 0, data.z);
+                            p.mesh.rotation.y = data.rotation;
+                            p.mesh.rotation.x = 0;
+                        } else {
+                            p.mesh.rotation.x = Math.PI / 2;
+                            p.mesh.position.y = 0.2;
+                        }
+                    }
+                });
+            }, (error) => console.error(error));
+        }
+
+        async function updateMyPositionInDB() {
+            if (gameMode !== 'ONLINE' || !auth.currentUser || !myData.alive || !isGameStarted) return;
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'players', auth.currentUser.uid), { ...myData, lastSeen: serverTimestamp() }, { merge: true });
+        }
+
+        function setupControls() {
+            window.addEventListener('keydown', e => keys[e.code] = true);
+            window.addEventListener('keyup', e => keys[e.code] = false);
+            window.addEventListener('mousedown', e => { if (!e.target.closest('.hud') && !e.target.closest('.action-btn')) isDragging = true; previousMousePosition = { x: e.clientX, y: e.clientY }; });
+            window.addEventListener('mousemove', e => {
+                if (!isDragging) return;
+                cameraRotation.phi -= (e.clientX - previousMousePosition.x) * 0.005;
+                cameraRotation.theta = Math.max(0.1, Math.min(Math.PI/2.1, cameraRotation.theta + (e.clientY - previousMousePosition.y) * 0.005));
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+            window.addEventListener('mouseup', () => isDragging = false);
+            document.getElementById('btn-attack').onclick = handleAttack;
+            window.addEventListener('keydown', e => { if(e.code === 'KeyE') handleAttack(); });
+        }
+
+        function handleAttack() {
+            if (!myData.alive || !isGameStarted || myData.role === 'INNOCENT' || attackCooldown > 0) return;
+            
+            attackCooldown = COOLDOWN_TIME;
+            const dir = new THREE.Vector3(Math.sin(myData.rotation), 0, Math.cos(myData.rotation)).normalize();
+            let geometry, material, type;
+
+            if (myData.role === 'SHERIFF') {
+                geometry = new THREE.SphereGeometry(0.2, 8, 8);
+                material = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+                type = 'BULLET';
+            } else {
+                geometry = new THREE.BoxGeometry(0.1, 0.1, 0.8);
+                material = new THREE.MeshBasicMaterial({ color: 0xcccccc });
+                type = 'KNIFE';
+            }
+
+            const projectile = new THREE.Mesh(geometry, material);
+            projectile.position.set(myData.x, 1.2, myData.z);
+            scene.add(projectile);
+            projectiles.push({ mesh: projectile, dir, type, owner: userId, life: 100 });
+        }
+
+        function gameOver(msg) {
+            if (!isGameStarted) return;
+            isGameStarted = false;
+            const el = document.getElementById('status-msg');
+            el.innerText = msg; el.style.opacity = 1; el.style.color = '#ffffff';
+            setTimeout(() => location.reload(), 5000);
+        }
+
+        function showMessage(txt, color) {
+            const el = document.getElementById('status-msg');
+            el.innerText = txt; el.style.color = color; el.style.opacity = 1;
+            setTimeout(() => { if(isGameStarted) el.style.opacity = 0; }, 2000);
+        }
+
+        function updateRoleUI() {
+            const el = document.getElementById('role-ui');
+            const atkBtn = document.getElementById('btn-attack');
+            const atkLabel = document.getElementById('atk-label');
+            
+            let label = "시민", color = "#ffffff";
+            if (myData.role === 'MURDERER') { 
+                label = "머더"; color = "#ef4444"; 
+                atkBtn.style.display = 'flex';
+                atkLabel.innerText = "칼 던지기";
+            }
+            else if (myData.role === 'SHERIFF') { 
+                label = "보안관"; color = "#4d79ff"; 
+                atkBtn.style.display = 'flex';
+                atkLabel.innerText = "총 쏘기";
+            } else {
+                atkBtn.style.display = 'none';
+            }
+            el.innerHTML = `역할: <span style="color:${color}; font-weight:900;">${label}</span>`;
+        }
+
+        function handleProjectileHit(target, projectile) {
+            if (!target.alive) return;
+            target.alive = false;
+            if (projectile.type === 'BULLET') {
+                if (target.role === 'MURDERER') gameOver("머더 검거 완료! 시민 진영 승리");
+                else {
+                    if (target.role === 'SHERIFF') dropGun(target.x, target.z);
+                    if (projectile.owner === userId) {
+                        myData.alive = false;
+                        showMessage("무고한 시민을 쐈습니다! 본인도 탈락합니다.", "#ef4444");
+                        if (myData.role === 'SHERIFF') dropGun(myData.x, myData.z);
+                    }
+                }
+            } else {
+                if (target.role === 'SHERIFF') dropGun(target.x, target.z);
+                if (target.id === userId) showMessage("머더에게 당했습니다!", "#ef4444");
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (!myPlayerObj || !isGameStarted) {
+                if (renderer && scene && camera) renderer.render(scene, camera);
+                return;
+            }
+
+            // Cooldown UI Update
+            if (attackCooldown > 0) {
+                attackCooldown -= 16;
+                const percent = (attackCooldown / COOLDOWN_TIME) * 100;
+                document.getElementById('cooldown-overlay').style.height = `${percent}%`;
+                document.getElementById('btn-attack').classList.add('disabled');
+            } else {
+                document.getElementById('cooldown-overlay').style.height = '0%';
+                document.getElementById('btn-attack').classList.remove('disabled');
+            }
+
+            // Player Movement & Death
+            if (myData.alive) {
+                let speed = (keys['ShiftLeft'] || keys['Space']) && myData.stamina > 0 ? 0.32 : 0.18;
+                if (speed > 0.18) myData.stamina -= 0.8; else if (myData.stamina < 100) myData.stamina += 0.4;
+                document.getElementById('stamina-bar').style.width = `${myData.stamina}%`;
+
+                const forward = new THREE.Vector3(Math.sin(cameraRotation.phi + Math.PI), 0, Math.cos(cameraRotation.phi + Math.PI));
+                const right = new THREE.Vector3(Math.sin(cameraRotation.phi + Math.PI/2), 0, Math.cos(cameraRotation.phi + Math.PI/2));
+                let mvX = 0, mvZ = 0;
+                if (keys['KeyW']) { mvX += forward.x; mvZ += forward.z; }
+                if (keys['KeyS']) { mvX -= forward.x; mvZ -= forward.z; }
+                if (keys['KeyA']) { mvX += right.x; mvZ += right.z; }
+                if (keys['KeyD']) { mvX -= right.x; mvZ -= right.z; }
+
+                if (mvX !== 0 || mvZ !== 0) {
+                    const nx = myData.x + mvX * speed, nz = myData.z + mvZ * speed;
+                    let col = false;
+                    obstacles.forEach(o => { if(Math.abs(nx-o.x) < o.w/2+0.6 && Math.abs(nz-o.z) < o.d/2+0.6) col = true; });
+                    if (!col && Math.abs(nx) < 95 && Math.abs(nz) < 95) { 
+                        myData.x = nx; myData.z = nz; myData.rotation = Math.atan2(mvX, mvZ); 
+                    }
+                }
+                myPlayerObj.position.set(myData.x, 0, myData.z);
+                myPlayerObj.rotation.y = myData.rotation;
+            } else {
+                if (myPlayerObj.rotation.x < Math.PI / 2) {
+                    myPlayerObj.rotation.x += 0.1;
+                    myPlayerObj.position.y = Math.max(0.2, myPlayerObj.position.y - 0.05);
+                }
+            }
+
+            // Projectiles with Wall Collision
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                const p = projectiles[i];
+                p.mesh.position.addScaledVector(p.dir, p.type === 'BULLET' ? 1.2 : 0.7);
+                if (p.type === 'KNIFE') p.mesh.rotation.y += 0.2;
+                p.life--;
+
+                const pPos = p.mesh.position;
+                
+                // Check Wall Collision
+                let hitWall = false;
+                obstacles.forEach(o => {
+                    if (Math.abs(pPos.x - o.x) < o.w/2 && Math.abs(pPos.z - o.z) < o.d/2 && pPos.y < 4) {
+                        hitWall = true;
+                    }
+                });
+
+                if (hitWall) { p.life = 0; }
+
+                // Check Player Collision
+                if (myData.alive && p.owner !== userId) {
+                    if (pPos.distanceTo(myPlayerObj.position.clone().add(new THREE.Vector3(0,1,0))) < 1.2) {
+                        handleProjectileHit({ id: userId, ...myData }, p); p.life = 0;
+                    }
+                }
+                aiPlayers.forEach(ai => {
+                    if (ai.alive && p.owner !== ai.id) {
+                        if (pPos.distanceTo(ai.mesh.position.clone().add(new THREE.Vector3(0,1,0))) < 1.2) {
+                            handleProjectileHit(ai, p); p.life = 0;
+                        }
+                    }
+                });
+
+                if (p.life <= 0) { scene.remove(p.mesh); projectiles.splice(i, 1); }
+            }
+
+            // AI Loop
+            if (gameMode === 'AI') {
+                let murderAlive = myData.role === 'MURDERER' && myData.alive;
+                let citizenAlive = myData.alive && (myData.role === 'INNOCENT' || myData.role === 'SHERIFF');
+
+                aiPlayers.forEach(ai => {
+                    if (!ai.alive) {
+                        if (ai.mesh.rotation.x < Math.PI / 2) {
+                            ai.mesh.rotation.x += 0.1;
+                            ai.mesh.position.y = Math.max(0.2, ai.mesh.position.y - 0.05);
+                        }
+                        return;
+                    }
+                    if (ai.role === 'MURDERER') murderAlive = true;
+                    else citizenAlive = true;
+
+                    ai.x += Math.sin(ai.rotation) * 0.12; ai.z += Math.cos(ai.rotation) * 0.12;
+                    if (Math.random() < 0.02) ai.rotation += (Math.random()-0.5) * 2;
+                    obstacles.forEach(o => { if(Math.abs(ai.x-o.x) < o.w/2+0.6 && Math.abs(ai.z-o.z) < o.d/2+0.6) ai.rotation += Math.PI / 2; });
+                    ai.mesh.position.set(ai.x, 0, ai.z);
+                    ai.mesh.rotation.y = ai.rotation + Math.PI;
+                });
+                if (!murderAlive) gameOver("시민 승리!");
+                if (!citizenAlive) gameOver("머더 승리!");
+            }
+
+            const camDist = 14;
+            camera.position.set(myData.x + camDist * Math.sin(cameraRotation.theta) * Math.sin(cameraRotation.phi), 2 + camDist * Math.cos(cameraRotation.theta), myData.z + camDist * Math.sin(cameraRotation.theta) * Math.cos(cameraRotation.phi));
+            camera.lookAt(myData.x, 1, myData.z);
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
